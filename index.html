@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>cDCGAN Generator Demo</title>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+</head>
+<body style="text-align: center; font-family: sans-serif;">
+    <h1>cDCGAN Generator</h1>
+
+    <label>Enter text (a-z): </label><br>
+    <textarea type="text" id="char" rows="10" cols="50" value="hello world this is a longer sentence to test word wrapping"></textarea>
+    <br><br>
+    <label>Max words per line: </label>
+    <input type="number" id="wordsPerLine" value="6" min="1" max="20">
+    <button onclick="run()">Generate</button>
+
+    <br><br>
+    <!-- Main canvas -->
+    <canvas id="canvas" width="100dvw" height="100dvh"
+        style="image-rendering: pixelated; border:1px solid black"></canvas>
+
+    <script>
+        const latentDim = 100;
+        let session;
+
+        // load onnx model
+        async function initSession() {
+            if (!session) {
+                session = await ort.InferenceSession.create("models/generator.onnx", {
+                    executionProviders: ["wasm"],
+                });
+                console.log("onnx model loaded");
+            }
+        }
+
+        // generate character image
+        async function generateChar(char) {
+            // Handle space
+            if (char === " ") {
+                // blank canvas
+                const canvas = document.createElement("canvas");
+                canvas.width = 28;
+                canvas.height = 28;
+                const ctx = canvas.getContext("2d");
+                ctx.fillStyle = "white";
+                ctx.fillRect(0, 0, 28, 28);
+                return ctx.getImageData(0, 0, 28, 28);
+            }
+
+            // Handle "."
+            if (char === ".") {
+                const canvas = document.createElement("canvas");
+                canvas.width = 28;
+                canvas.height = 28;
+                const ctx = canvas.getContext("2d");
+                ctx.fillStyle = "white";
+                ctx.fillRect(0, 0, 28, 28);
+
+                ctx.fillStyle = "black";
+                ctx.beginPath();
+                ctx.arc(14, 22, 2, 0, 2 * Math.PI);
+                ctx.fill();
+
+                return ctx.getImageData(0, 0, 28, 28);
+            }
+
+            // Handle comma ","
+            if (char === ",") {
+                const canvas = document.createElement("canvas");
+                canvas.width = 28;
+                canvas.height = 28;
+                const ctx = canvas.getContext("2d");
+                ctx.fillStyle = "white";
+                ctx.fillRect(0, 0, 28, 28);
+
+                ctx.fillStyle = "black";
+                ctx.beginPath();
+                ctx.arc(14, 20, 2, 0, 2 * Math.PI);
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.moveTo(15, 22);
+                ctx.lineTo(13, 26);
+                ctx.stroke();
+
+                return ctx.getImageData(0, 0, 28, 28);
+            }
+
+            const latent = new ort.Tensor(
+                "float32",
+                new Float32Array(latentDim).map(() => Math.random()),
+                [1, latentDim]
+            );
+
+            const label = char.toLowerCase().charCodeAt(0) - 97;
+            const labels = new ort.Tensor(
+                "int64",
+                BigInt64Array.from([BigInt(label)]),
+                [1]
+            );
+
+            const results = await session.run({ latent, labels });
+            const output = results[session.outputNames[0]].data;
+
+            return toImageData(output, 28, 28);
+        }
+        
+        // convert raw output to image
+        function toImageData(output, width, height) {
+            const imgData = new ImageData(width, height);
+            for (let i = 0; i < width * height; i++) {
+                const val = 255 - Math.floor(((output[i] + 1) / 2) * 255);
+                imgData.data[i * 4 + 0] = val;
+                imgData.data[i * 4 + 1] = val;
+                imgData.data[i * 4 + 2] = val;
+                imgData.data[i * 4 + 3] = 255;
+            }
+            return imgData;
+        }
+
+        // draw ImageData on canvas
+        function drawToCanvas(imgData, ctx, x, y) {
+            ctx.putImageData(imgData, x, y);
+        }
+
+        // generate wrapped text on canvas
+        async function generateWord(text, maxWordsPerLine = 6) {
+            const charWidth = 28;
+            const charHeight = 28;
+            const lineHeight = 40;
+
+            // Split text into words
+            const words = text.split(" ").filter(word => word.length > 0);
+            const wordImgs = [];
+
+            for (const word of words) {
+                const charImgs = [];
+                for (const ch of word) {
+                    const imgData = await generateChar(ch);
+                    charImgs.push(imgData);
+                }
+                wordImgs.push(charImgs);
+            }
+
+            const lines = [];
+            let currentLineWords = [];
+
+            for (let i = 0; i < wordImgs.length; i++) {
+                currentLineWords.push(wordImgs[i]);
+                
+                // Check if  max words reached per line or if this is the last word
+                if (currentLineWords.length === maxWordsPerLine || i === wordImgs.length - 1) {
+                    
+                    const lineChars = [];
+                    for (let j = 0; j < currentLineWords.length; j++) {
+                        lineChars.push(...currentLineWords[j]);
+                        // Add space
+                        if (j < currentLineWords.length - 1) {
+                            const spaceImg = await generateChar(" ");
+                            lineChars.push(spaceImg);
+                        }
+                    }
+                    lines.push(lineChars);
+                    currentLineWords = [];
+                }
+            }
+
+            // calc maximum line width
+            const maxLineWidth = Math.max(...lines.map(line => line.length));
+            
+            const totalWidth = maxLineWidth * charWidth;
+            const totalHeight = lines.length * lineHeight;
+
+            const wordCanvas = document.createElement("canvas");
+            wordCanvas.width = totalWidth;
+            wordCanvas.height = totalHeight;
+            const ctx = wordCanvas.getContext("2d");
+
+            // Background
+            ctx.fillStyle = "white";
+            ctx.fillRect(0, 0, totalWidth, totalHeight);
+
+            // Draw lines
+            lines.forEach((line, lineIndex) => {
+                let x = 0;
+                let y = lineIndex * lineHeight;
+                for (const img of line) {
+                    drawToCanvas(img, ctx, x, y);
+                    x += charWidth;
+                }
+            });
+
+            return wordCanvas;
+        }
+
+        // main canvas
+        async function overlayOnCanvas(wordCanvas) {
+            const canvas = document.getElementById("canvas");
+            const ctx = canvas.getContext("2d");
+
+            canvas.width = wordCanvas.width + 50;
+            canvas.height = wordCanvas.height + 50;
+
+            // load paper background
+            const paperImg = new Image();
+            paperImg.src = "paper.webp";
+
+            await new Promise((resolve) => {
+                paperImg.onload = resolve;
+            });
+
+            // draw the paper texture
+            ctx.drawImage(paperImg, 0, 0, canvas.width, canvas.height);
+
+            ctx.fillStyle = "rgba(255, 255, 255, 0.3)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // apply blending
+            ctx.globalCompositeOperation = "multiply"; // makes it look ink-like on paper
+            const x = (canvas.width - wordCanvas.width) / 2;
+            const y = (canvas.height - wordCanvas.height) / 2;
+            ctx.drawImage(wordCanvas, x, y);
+
+            ctx.globalCompositeOperation = "source-over";
+        }
+
+        async function run() {
+            await initSession();
+            const input = document.getElementById("char").value || "hello world";
+            const wordsPerLine = parseInt(document.getElementById("wordsPerLine").value) || 6;
+            const wordCanvas = await generateWord(input, wordsPerLine);
+            await overlayOnCanvas(wordCanvas);
+        }
+    </script>
+
+</body>
+</html>
