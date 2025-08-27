@@ -5,20 +5,38 @@
   <title>cDCGAN Generator Demo</title>
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
 </head>
+<style>
+    body {
+        text-align: center;
+        font-family: sans-serif;
+    }
+    textarea {
+        margin-top: 8px;
+        padding: 10px;
+        border-radius: 8px;
+        border: 1px solid #ccc;
+        font-size: 14px;
+        resize: vertical;
+    }
+    canvas {
+        image-rendering: crisp-edges;
+    }
+</style>
 <body style="text-align: center; font-family: sans-serif;">
     <h1>cDCGAN Generator</h1>
 
     <label>Enter text (a-z): </label><br>
-    <textarea type="text" id="char" rows="10" cols="50" value="hello world this is a longer sentence to test word wrapping"></textarea>
+    <textarea 
+        type="text" id="char" rows="10" cols="50" 
+        value="hello world this is a longer sentence to test word wrapping"></textarea>
     <br><br>
     <label>Max words per line: </label>
-    <input type="number" id="wordsPerLine" value="6" min="1" max="20">
+    <input type="number" id="wordsPerLine" value="20">
     <button onclick="run()">Generate</button>
 
     <br><br>
     <!-- Main canvas -->
-    <canvas id="canvas" width="100dvw" height="100dvh"
-        style="image-rendering: pixelated; border:1px solid black"></canvas>
+    <canvas id="canvas" width="100dvw" height="100dvh"></canvas>
 
     <script>
         const latentDim = 100;
@@ -125,50 +143,63 @@
         }
 
         // generate wrapped text on canvas
-        async function generateWord(text, maxWordsPerLine = 6) {
+        async function generateWord(text, maxCharsPerLine = 40) {
             const charWidth = 28;
             const charHeight = 28;
             const lineHeight = 40;
 
-            // Split text into words
-            const words = text.split(" ").filter(word => word.length > 0);
-            const wordImgs = [];
-
-            for (const word of words) {
-                const charImgs = [];
-                for (const ch of word) {
-                    const imgData = await generateChar(ch);
-                    charImgs.push(imgData);
-                }
-                wordImgs.push(charImgs);
-            }
+            const tokens = text.split(/(\s+)/).filter(t => t.length > 0);
 
             const lines = [];
-            let currentLineWords = [];
+            let currentLineChars = [];
+            let currentLineLength = 0;
 
-            for (let i = 0; i < wordImgs.length; i++) {
-                currentLineWords.push(wordImgs[i]);
-                
-                // Check if  max words reached per line or if this is the last word
-                if (currentLineWords.length === maxWordsPerLine || i === wordImgs.length - 1) {
-                    
-                    const lineChars = [];
-                    for (let j = 0; j < currentLineWords.length; j++) {
-                        lineChars.push(...currentLineWords[j]);
-                        // Add space
-                        if (j < currentLineWords.length - 1) {
-                            const spaceImg = await generateChar(" ");
-                            lineChars.push(spaceImg);
-                        }
-                    }
-                    lines.push(lineChars);
-                    currentLineWords = [];
+            for (const token of tokens) {
+                if (token === "\n") {
+                    lines.push(currentLineChars);
+                    currentLineChars = [];
+                    currentLineLength = 0;
+                    continue;
                 }
+
+                // Handle normal words
+                if (!/\s+/.test(token)) {
+
+                    const charImgs = [];
+                    for (const ch of token) {
+                        const imgData = await generateChar(ch);
+                        charImgs.push(imgData);
+                    }
+
+                    const wordLength = charImgs.length + (currentLineLength > 0 ? 1 : 0);
+
+                    // move to next line
+                    if (currentLineLength + wordLength > maxCharsPerLine) {
+                        lines.push(currentLineChars);
+                        currentLineChars = [];
+                        currentLineLength = 0;
+                    }
+
+                    // add space before the word if it's not the first in line
+                    if (currentLineLength > 0) {
+                        const spaceImg = await generateChar(" ");
+                        currentLineChars.push(spaceImg);
+                        currentLineLength++;
+                    }
+
+                    // add the word
+                    currentLineChars.push(...charImgs);
+                    currentLineLength += charImgs.length;
+                }
+            }
+
+            // push last line if non-empty
+            if (currentLineChars.length > 0) {
+                lines.push(currentLineChars);
             }
 
             // calc maximum line width
             const maxLineWidth = Math.max(...lines.map(line => line.length));
-            
             const totalWidth = maxLineWidth * charWidth;
             const totalHeight = lines.length * lineHeight;
 
