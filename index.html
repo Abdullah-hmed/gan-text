@@ -54,74 +54,46 @@
 
         // generate character image
         async function generateChar(char) {
-            // Handle space
-            if (char === " ") {
-                // blank canvas
-                const canvas = document.createElement("canvas");
-                canvas.width = 28;
-                canvas.height = 28;
-                const ctx = canvas.getContext("2d");
-                ctx.fillStyle = "white";
-                ctx.fillRect(0, 0, 28, 28);
-                return ctx.getImageData(0, 0, 28, 28);
+            const width = 28;
+            const height = 28;
+
+            // Use generator only for a-z
+            const code = char.toLowerCase().charCodeAt(0);
+            if (code >= 97 && code <= 122) {
+                const latent = new ort.Tensor(
+                    "float32",
+                    new Float32Array(latentDim).map(() => Math.random()),
+                    [1, latentDim]
+                );
+
+                const label = code - 97; // map a→0 ... z→25
+                const labels = new ort.Tensor(
+                    "int64",
+                    BigInt64Array.from([BigInt(label)]),
+                    [1]
+                );
+
+                const results = await session.run({ latent, labels });
+                const output = results[session.outputNames[0]].data;
+
+                return toImageData(output, width, height);
             }
 
-            // Handle "."
-            if (char === ".") {
-                const canvas = document.createElement("canvas");
-                canvas.width = 28;
-                canvas.height = 28;
-                const ctx = canvas.getContext("2d");
-                ctx.fillStyle = "white";
-                ctx.fillRect(0, 0, 28, 28);
+            // draw other characters using canvas
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "white";
+            ctx.fillRect(0, 0, width, height);
 
-                ctx.fillStyle = "black";
-                ctx.beginPath();
-                ctx.arc(14, 22, 2, 0, 2 * Math.PI);
-                ctx.fill();
+            ctx.fillStyle = "black";
+            ctx.font = "20px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(char, width / 2, height / 2);
 
-                return ctx.getImageData(0, 0, 28, 28);
-            }
-
-            // Handle comma ","
-            if (char === ",") {
-                const canvas = document.createElement("canvas");
-                canvas.width = 28;
-                canvas.height = 28;
-                const ctx = canvas.getContext("2d");
-                ctx.fillStyle = "white";
-                ctx.fillRect(0, 0, 28, 28);
-
-                ctx.fillStyle = "black";
-                ctx.beginPath();
-                ctx.arc(14, 20, 2, 0, 2 * Math.PI);
-                ctx.fill();
-
-                ctx.beginPath();
-                ctx.moveTo(15, 22);
-                ctx.lineTo(13, 26);
-                ctx.stroke();
-
-                return ctx.getImageData(0, 0, 28, 28);
-            }
-
-            const latent = new ort.Tensor(
-                "float32",
-                new Float32Array(latentDim).map(() => Math.random()),
-                [1, latentDim]
-            );
-
-            const label = char.toLowerCase().charCodeAt(0) - 97;
-            const labels = new ort.Tensor(
-                "int64",
-                BigInt64Array.from([BigInt(label)]),
-                [1]
-            );
-
-            const results = await session.run({ latent, labels });
-            const output = results[session.outputNames[0]].data;
-
-            return toImageData(output, 28, 28);
+            return ctx.getImageData(0, 0, width, height);
         }
         
         // convert raw output to image
